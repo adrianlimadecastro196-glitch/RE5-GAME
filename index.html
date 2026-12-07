@@ -361,7 +361,8 @@ window.addEventListener("load", function () {
     var e = {
       tipo: tipo, mesh: m.mesh, mats: m.mats, x: x, z: z,
       hp: tipo === "wesker" ? 5 : 2,
-      vel: tipo === "wesker" ? 8.5 + Math.min(f - WESKER_INICIO, 20) * 0.03 : 2.2 + f * 0.12,
+      // WESKER: velocidade estilo Savitar (era 8.5)
+      vel: tipo === "wesker" ? 60 + Math.min(f - WESKER_INICIO, 20) * 0.5 : 2.2 + f * 0.12,
       dmg: tipo === "wesker" ? 8 : 6,
       raio: tipo === "wesker" ? 0.6 : 0.65,
       atkCD: 0.5, dodgeCD: 0, dashT: 0, dashX: 0, dashZ: 0, ghostT: 0, flash: 0, fase: Math.random() * TAU
@@ -482,7 +483,7 @@ window.addEventListener("load", function () {
     if (G.mode === "re5") {
       var wk = G.enemies.length && G.enemies[0].tipo === "wesker";
       setHud("hudInim", (wk ? "ALBERT WESKERS: " : "MAJINI: ") + G.enemies.length);
-      setHud("hudMun", G.recarga > 0 ? "RECARREGANDO..." : "HANDGUN " + G.mag + " / ∞");
+      setHud("hudMun", G.recarga > 0 ? "RECARREGANDO..." : (G.mag <= 0 ? "SEM MUNIÇÃO! RECARREGUE" : "HANDGUN " + G.mag + " / ∞"));
     } else {
       setHud("hudInim", "ASSOMBRAÇÃO: 1");
       setHud("hudMun", "LANTERNA ACESA");
@@ -557,7 +558,8 @@ window.addEventListener("load", function () {
   function disparar() {
     if (!G || G.parado || G.mode !== "re5" || G.transicao > 0) { return; }
     if (G.recarga > 0 || G.cd > 0) { return; }
-    if (G.mag <= 0) { recarregar(); return; }
+    // RECARGA MANUAL: sem munição, o jogador precisa apertar RECARREGAR (ou R)
+    if (G.mag <= 0) { G.cd = 0.4; banner("SEM MUNIÇÃO! RECARREGUE"); return; }
     G.mag--; G.cd = 0.18;
     var fx = -Math.sin(yawCam), fz = -Math.cos(yawCam);
     var ox = G.p.x + fx * 0.6, oz = G.p.z + fz * 0.6;
@@ -569,11 +571,11 @@ window.addEventListener("load", function () {
       t = dx * fx + dz * fz;
       c = dx * fz - dz * fx;
       if (t < 0.5 || t > 60) { continue; }
-      // esquiva fantasmagórica dos clones do Wesker
-      if (e.tipo === "wesker" && e.dashT <= 0 && e.dodgeCD <= 0 && Math.abs(c) < 1.8 && Math.random() < 0.88) {
+      // esquiva na velocidade da luz dos clones do Wesker
+      if (e.tipo === "wesker" && e.dashT <= 0 && e.dodgeCD <= 0 && Math.abs(c) < 2.4 && Math.random() < 0.93) {
         var lado = c === 0 ? (Math.random() < 0.5 ? 1 : -1) : (c > 0 ? 1 : -1);
-        e.dashX = fz * lado * 14; e.dashZ = -fx * lado * 14;
-        e.dashT = 0.32; e.dodgeCD = 1.1; e.ghostT = 0;
+        e.dashX = fz * lado * 55; e.dashZ = -fx * lado * 55;
+        e.dashT = 0.12; e.dodgeCD = 0.3; e.ghostT = 0;
         opacidadeInimigo(e, 0.3);
         continue;
       }
@@ -595,7 +597,7 @@ window.addEventListener("load", function () {
       melhor.mats[0].emissive.setHex(0x880000);
       if (melhor.hp <= 0) { removerInimigo(melhor); G.kills++; }
     }
-    if (G.mag <= 0) { recarregar(); }
+    // (recarga automática removida: agora é manual)
   }
 
   // ======================= MOVIMENTO / COLISÃO =======================
@@ -677,12 +679,16 @@ window.addEventListener("load", function () {
         e.dashT -= dt;
         e.x += e.dashX * dt; e.z += e.dashZ * dt;
         e.ghostT -= dt;
-        if (e.ghostT <= 0) { e.ghostT = 0.05; fantasmaVisual(e.x, e.z); }
+        if (e.ghostT <= 0) { e.ghostT = 0.03; fantasmaVisual(e.x, e.z); }
         if (e.dashT <= 0) { opacidadeInimigo(e, 1); }
       } else if (d > 1.15) {
         var lat = e.tipo === "wesker" ? Math.sin(G.t * 4 + e.fase) * 0.35 : 0;
-        e.x += (ux - uz * lat) * e.vel * dt;
-        e.z += (uz + ux * lat) * e.vel * dt;
+        // passo limitado para não ultrapassar o jogador em alta velocidade
+        var passo = Math.min(e.vel * dt, d - 1.05);
+        if (passo > 0) {
+          e.x += (ux - uz * lat) * passo;
+          e.z += (uz + ux * lat) * passo;
+        }
       }
       for (j = 0; j < G.enemies.length; j++) {
         if (j === i) { continue; }
@@ -949,4 +955,4 @@ window.addEventListener("load", function () {
 })();
 </script>
 </body>
-</html>
+  </html>

@@ -1,0 +1,583 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<title>Skynet Evolution - Jogo 3D</title>
+<style>
+:root{--bg:#0d0f0e;--panel:#161a18;--red:#c8321e;--txt:#e9e6df;--mut:#8a928c;--herb:#5fae5b}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent;user-select:none}
+html,body{margin:0;height:100%;background:var(--bg);color:var(--txt);font-family:system-ui,sans-serif;overflow:hidden}
+#game{position:fixed;inset:0;touch-action:none}
+.hide{display:none!important}
+#menu{position:fixed;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;background:rgba(13,15,14,.94);padding:20px;text-align:center;z-index:20}
+#menu h1{font:700 34px Georgia,serif;margin:0;color:var(--red)}
+#menu p{margin:0;color:var(--mut);max-width:340px}
+.card{width:min(340px,100%);background:var(--panel);border:1px solid #2a312d;border-radius:10px;padding:16px;text-align:left;cursor:pointer}
+.card b{display:block;font-size:18px;margin-bottom:4px}
+.card span{color:var(--mut);font-size:14px}
+.card:active{border-color:var(--red)}
+#hud{position:fixed;inset:0;pointer-events:none;z-index:10}
+#top{position:absolute;top:calc(env(safe-area-inset-top,0px) + 8px);left:10px;right:10px;display:flex;justify-content:space-between;gap:10px;font-size:14px}
+.pill{background:rgba(22,26,24,.8);border:1px solid #2a312d;border-radius:8px;padding:6px 10px}
+#hpbar{width:130px;height:8px;background:#2a312d;border-radius:4px;margin-top:5px;overflow:hidden}
+#hpfill{height:100%;width:100%;background:var(--red)}
+#skynetBox{position:absolute;top:calc(env(safe-area-inset-top,0px) + 62px);left:10px;max-width:min(300px,60vw);font-size:12px;color:var(--mut)}
+#skynetContent{margin-top:4px;color:var(--txt);min-height:16px}
+#toast{position:absolute;top:42%;left:0;right:0;text-align:center;font:700 26px Georgia,serif;text-shadow:0 2px 8px #000}
+#stick{position:absolute;left:22px;bottom:calc(env(safe-area-inset-bottom,0px) + 26px);width:120px;height:120px;border-radius:50%;background:rgba(233,230,223,.08);border:1px solid #3a423e;pointer-events:auto;touch-action:none}
+#knob{position:absolute;left:35px;top:35px;width:50px;height:50px;border-radius:50%;background:rgba(233,230,223,.28)}
+.act{position:absolute;right:20px;pointer-events:auto;border:0;border-radius:50%;color:#fff;font-weight:700;touch-action:manipulation}
+#btnFire{bottom:calc(env(safe-area-inset-bottom,0px) + 40px);width:84px;height:84px;background:var(--red);font-size:15px}
+#btnHerb{bottom:calc(env(safe-area-inset-bottom,0px) + 136px);width:64px;height:64px;background:#2f6b33;font-size:13px}
+#btnExit{top:calc(env(safe-area-inset-top,0px) + 56px);right:10px;width:auto;height:auto;border-radius:8px;padding:7px 12px;background:#2a312d;font-size:13px}
+.act:active{filter:brightness(1.3)}
+</style>
+</head>
+<body>
+<div id="game"></div>
+
+<div id="menu">
+  <h1 id="menuTitle">Skynet Evolution</h1>
+  <p id="menuMsg">Escolha o modo de jogo.</p>
+  <div class="card" id="cardRe5"><b>Resident Evil 5: Wesker</b><span>Arena aberta. Chris enfrenta ondas até a fase 43.</span></div>
+  <div class="card" id="cardTerror"><b>Terror oculto</b><span>Labirinto escuro, só a lanterna. Não vire as costas.</span></div>
+</div>
+
+<div id="hud" class="hide">
+  <div id="top">
+    <div class="pill"><span id="hLevel">Fase 1</span> &nbsp; <span id="hKills">0 abates</span></div>
+    <div class="pill">Vida<div id="hpbar"><div id="hpfill"></div></div><span id="hHerbs">Ervas: 3/3</span></div>
+  </div>
+  <div id="skynetBox" class="pill">Skynet<div id="skynetContent"></div></div>
+  <div id="toast"></div>
+  <div id="stick"><div id="knob"></div></div>
+  <button class="act" id="btnHerb">Erva</button>
+  <button class="act" id="btnFire">Atirar</button>
+  <button class="act" id="btnExit">Sair</button>
+</div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script>
+'use strict';
+/* ===== PARTE 1: núcleo, menu, HUD, modo RE5 base, ervas, telemetria ===== */
+const $ = id => document.getElementById(id);
+const SKYNET_URL = 'https://skynet-evolution.onrender.com';
+const PLAYER_NAME = 'Adrian';
+const MAX_LEVEL = 43;
+const MAX_HERBS = 3;
+const ARENA = 38;
+
+const G = { mode:null, level:1, hp:100, herbs:MAX_HERBS, kills:0, running:false,
+            enemies:[], yaw:0, pitch:0.2, fireCd:0, levelLock:false };
+const Modes = {};            // cada modo registra: name, build(), spawnWave(level)
+let scene, camera, renderer, player, raycaster, clock;
+
+// ---------- botões: click + touchstart direto ----------
+function bindBtn(el, fn){
+  // #botão de player e todos os botões rodando liso
+  let last = 0;
+  const h = e => {
+    e.preventDefault(); e.stopPropagation();
+    const n = performance.now();
+    if (n - last < 250) return;      // evita disparo duplo touch+click
+    last = n; fn(e);
+  };
+  el.addEventListener('touchstart', h, { passive:false });
+  el.addEventListener('click', h);
+}
+
+// ---------- Three.js base ----------
+function initThree(){
+  renderer = new THREE.WebGLRenderer({ antialias:true });
+  renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+  renderer.setSize(innerWidth, innerHeight);
+  $('game').appendChild(renderer.domElement);
+  camera = new THREE.PerspectiveCamera(70, innerWidth/innerHeight, 0.1, 200);
+  raycaster = new THREE.Raycaster();
+  clock = new THREE.Clock();
+  addEventListener('resize', () => {
+    renderer.setSize(innerWidth, innerHeight);
+    camera.aspect = innerWidth/innerHeight; camera.updateProjectionMatrix();
+  });
+  initLook();
+  requestAnimationFrame(loop);
+}
+
+function resetScene(){
+  camera.children.slice().forEach(c => camera.remove(c));
+  scene = new THREE.Scene();
+  G.enemies = [];
+  player = makeChris();
+  scene.add(player);
+}
+
+function makeChris(){
+  const g = new THREE.Group();
+  const body = new THREE.Mesh(new THREE.BoxGeometry(0.8,1.3,0.5), new THREE.MeshStandardMaterial({color:0x3b4a3a}));
+  body.position.y = 1.0;
+  const head = new THREE.Mesh(new THREE.SphereGeometry(0.28,12,12), new THREE.MeshStandardMaterial({color:0xc9a27e}));
+  head.position.y = 1.9;
+  const gun = new THREE.Mesh(new THREE.BoxGeometry(0.12,0.12,0.7), new THREE.MeshStandardMaterial({color:0x111111}));
+  gun.position.set(0.45,1.25,-0.45);
+  g.add(body, head, gun);
+  g.userData.muzzle = gun;
+  return g;
+}
+
+// ---------- Modo RE5 (arena aberta) ----------
+Modes.re5 = {
+  name: 'Resident Evil 5',
+  build(){
+    resetScene();
+    scene.background = new THREE.Color(0x9fb6c8);
+    scene.fog = new THREE.Fog(0x9fb6c8, 30, 90);
+    scene.add(new THREE.HemisphereLight(0xffffff, 0x445544, 0.8));
+    const sun = new THREE.DirectionalLight(0xfff2d0, 0.9); sun.position.set(20,40,10); scene.add(sun);
+    const ground = new THREE.Mesh(new THREE.PlaneGeometry(ARENA*2+10, ARENA*2+10), new THREE.MeshStandardMaterial({color:0x7a6a4f}));
+    ground.rotation.x = -Math.PI/2; scene.add(ground);
+    for (let i=0;i<14;i++){                       // caixotes decorativos
+      const c = new THREE.Mesh(new THREE.BoxGeometry(2,2,2), new THREE.MeshStandardMaterial({color:0x5a4a32}));
+      c.position.set((Math.random()*2-1)*(ARENA-4), 1, (Math.random()*2-1)*(ARENA-4));
+      if (c.position.length() < 8) c.position.x += 12;
+      scene.add(c);
+    }
+    player.position.set(0,0,0);
+  },
+  spawnWave(level){
+    // Fase >= 15: a Parte 2 injeta Modes.re5.spawnWesker(level) (até 8 Weskers).
+    if (level >= 15 && typeof Modes.re5.spawnWesker === 'function') return Modes.re5.spawnWesker(level);
+    const n = Math.min(3 + level, 12);
+    for (let i=0;i<n;i++) spawnEnemy('majini');
+  }
+};
+
+// ---------- inimigos base ----------
+function spawnEnemy(type){
+  const m = new THREE.Mesh(new THREE.BoxGeometry(0.9,1.7,0.9), new THREE.MeshStandardMaterial({color:0x6b7a5a}));
+  let x, z;
+  do { x = (Math.random()*2-1)*ARENA; z = (Math.random()*2-1)*ARENA; }
+  while (Math.hypot(x-player.position.x, z-player.position.z) < 20);
+  m.position.set(x, 0.85, z);
+  const e = { mesh:m, type, hp:30 + G.level*3, speed:2 + Math.min(G.level*0.05, 1.5), cd:0 };
+  m.userData.e = e;
+  scene.add(m); G.enemies.push(e);
+  return e;
+}
+
+function killEnemy(e){
+  scene.remove(e.mesh);
+  G.enemies.splice(G.enemies.indexOf(e), 1);
+  G.kills++; updateHud();
+  if (G.enemies.length === 0 && !G.levelLock) levelCleared();
+}
+
+function updateEnemies(dt){
+  const p = player.position;
+  for (const e of G.enemies){
+    if (typeof e.update === 'function') { e.update(dt); continue; }   // IA própria (Parte 2)
+    const dx = p.x - e.mesh.position.x, dz = p.z - e.mesh.position.z;
+    const d = Math.hypot(dx, dz) || 1;
+    if (d > 1.3){
+      e.mesh.position.x += dx/d*e.speed*dt;
+      e.mesh.position.z += dz/d*e.speed*dt;
+    }
+    e.mesh.lookAt(p.x, e.mesh.position.y, p.z);
+    e.cd -= dt;
+    if (d <= 1.5 && e.cd <= 0){ damagePlayer(8); e.cd = 1; }
+  }
+}
+
+function damagePlayer(n){
+  if (G.over) return;
+  G.hp = Math.max(0, G.hp - n); updateHud();
+  if (G.hp <= 0) gameOver();
+}
+
+// ---------- tiro hitscan ----------
+function shoot(){
+  if (!G.running || G.fireCd > 0) return;
+  G.fireCd = 0.25;
+  raycaster.setFromCamera({x:0, y:0}, camera);
+  raycaster.far = 60;
+  const hits = raycaster.intersectObjects(G.enemies.map(e => e.mesh), false);
+  const origin = new THREE.Vector3();
+  player.userData.muzzle.getWorldPosition(origin);
+  let end = raycaster.ray.at(40, new THREE.Vector3());
+  if (hits.length){
+    end = hits[0].point;
+    const e = hits[0].object.userData.e;
+    // Parte 2: e.onHit(dano, raycaster.ray) permite a esquiva do Wesker antes do dano
+    const dmg = 25;
+    if (typeof e.onHit === 'function') e.onHit(dmg, raycaster.ray);
+    else { e.hp -= dmg; if (e.hp <= 0) killEnemy(e); }
+  }
+  const line = new THREE.Line(new THREE.BufferGeometry().setFromPoints([origin, end]),
+                              new THREE.LineBasicMaterial({color:0xffd27a}));
+  scene.add(line); setTimeout(() => scene.remove(line), 60);
+}
+
+// ---------- ervas: máximo 3 por fase ----------
+function useHerb(){
+  if (!G.running) return;
+  if (G.herbs <= 0) return toast('Sem ervas nesta fase');
+  if (G.hp >= 100) return toast('Vida cheia');
+  G.herbs--; G.hp = Math.min(100, G.hp + 40); updateHud();
+}
+
+// ---------- fases ----------
+function startLevel(){
+  G.herbs = MAX_HERBS; G.levelLock = false;
+  G.enemies.forEach(e => scene.remove(e.mesh)); G.enemies = [];
+  Modes[G.mode].spawnWave(G.level);
+  updateHud();
+  toast('Fase ' + G.level);
+  enviarDadosParaSkynet();
+}
+
+function levelCleared(){
+  G.levelLock = true;
+  if (G.level >= MAX_LEVEL){ G.running = false; return endScreen('Você sobreviveu', 'Fase 43 concluída.'); }
+  G.level++;
+  toast('Fase limpa');
+  setTimeout(() => { if (G.running) startLevel(); }, 1500);
+}
+
+function gameOver(){
+  G.over = true; G.running = false;
+  enviarDadosParaSkynet();
+  endScreen('Fim de jogo', 'Você caiu na fase ' + G.level + ' com ' + G.kills + ' abates.');
+}
+
+function endScreen(title, msg){
+  $('menuTitle').textContent = title; $('menuMsg').textContent = msg;
+  $('menu').classList.remove('hide'); $('hud').classList.add('hide');
+}
+
+function startMode(m){
+  if (!Modes[m]){ $('menuMsg').textContent = 'Este modo chega na Parte 2 do código.'; return; }
+  G.mode = m; G.level = 1; G.hp = 100; G.kills = 0; G.over = false; G.yaw = 0; G.fireCd = 0;
+  Modes[m].build();
+  $('menu').classList.add('hide'); $('hud').classList.remove('hide');
+  G.running = true;
+  startLevel();
+}
+
+// ---------- telemetria ----------
+function enviarDadosParaSkynet(){
+  const msg = PLAYER_NAME + ' está na Fase ' + G.level + ' jogando o Modo ' + Modes[G.mode].name +
+              ' contra ' + G.enemies.length + ' inimigos';
+  fetch(SKYNET_URL, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: 'msg=' + encodeURIComponent(msg)
+  })
+  .then(r => r.json())
+  .then(d => { $('skynetContent').textContent = String(d.resposta ?? ''); })   // textContent: sem injeção de HTML
+  .catch(() => { $('skynetContent').textContent = 'Skynet indisponível'; });
+}
+
+// ---------- HUD ----------
+function updateHud(){
+  $('hLevel').textContent = 'Fase ' + G.level;
+  $('hKills').textContent = G.kills + ' abates';
+  $('hpfill').style.width = G.hp + '%';
+  $('hHerbs').textContent = 'Ervas: ' + G.herbs + '/' + MAX_HERBS;
+}
+let toastT;
+function toast(t){
+  $('toast').textContent = t; clearTimeout(toastT);
+  toastT = setTimeout(() => $('toast').textContent = '', 1400);
+}
+
+// ---------- entrada: teclado, joystick, olhar ----------
+const keys = {}; let jx = 0, jy = 0;
+addEventListener('keydown', e => {
+  keys[e.code] = true;
+  if (e.code === 'Space') { e.preventDefault(); shoot(); }
+  if (e.code === 'KeyE') useHerb();
+});
+addEventListener('keyup', e => keys[e.code] = false);
+
+function initStick(){
+  const base = $('stick'), knob = $('knob'); let id = null;
+  const move = t => {
+    const r = base.getBoundingClientRect();
+    let dx = t.clientX - (r.left + r.width/2), dy = t.clientY - (r.top + r.height/2);
+    const d = Math.hypot(dx, dy), max = 50;
+    if (d > max){ dx = dx/d*max; dy = dy/d*max; }
+    knob.style.transform = 'translate(' + dx + 'px,' + dy + 'px)';
+    jx = dx/max; jy = dy/max;
+  };
+  const reset = () => { id = null; jx = jy = 0; knob.style.transform = ''; };
+  base.addEventListener('touchstart', e => { e.preventDefault(); const t = e.changedTouches[0]; id = t.identifier; move(t); }, {passive:false});
+  base.addEventListener('touchmove', e => { e.preventDefault(); for (const t of e.changedTouches) if (t.identifier === id) move(t); }, {passive:false});
+  base.addEventListener('touchend', reset); base.addEventListener('touchcancel', reset);
+}
+
+function initLook(){
+  const el = renderer.domElement; let drag = false, lx = 0, ly = 0;
+  el.addEventListener('pointerdown', e => { drag = true; lx = e.clientX; ly = e.clientY; });
+  addEventListener('pointerup', () => drag = false);
+  addEventListener('pointermove', e => {
+    if (!drag) return;
+    G.yaw -= (e.clientX - lx) * 0.005;
+    G.pitch = Math.max(-0.2, Math.min(0.7, G.pitch + (e.clientY - ly) * 0.003));
+    lx = e.clientX; ly = e.clientY;
+  });
+}
+
+// ---------- movimento e câmera em terceira pessoa ----------
+function updatePlayer(dt){
+  const fwd = ((keys.KeyW||keys.ArrowUp)?1:0) - ((keys.KeyS||keys.ArrowDown)?1:0) - jy;
+  const str = ((keys.KeyD||keys.ArrowRight)?1:0) - ((keys.KeyA||keys.ArrowLeft)?1:0) + jx;
+  const sy = Math.sin(G.yaw), cy = Math.cos(G.yaw), sp = 5;
+  let vx = (-sy*fwd + cy*str), vz = (-cy*fwd - sy*str);
+  const l = Math.hypot(vx, vz); if (l > 1){ vx /= l; vz /= l; }
+  const p = player.position;
+  const nx = Math.max(-ARENA, Math.min(ARENA, p.x + vx*sp*dt));
+  const nz = Math.max(-ARENA, Math.min(ARENA, p.z + vz*sp*dt));
+  const bl = Modes[G.mode].blocked;
+  if (!bl || !bl(nx, p.z)) p.x = nx;
+  if (!bl || !bl(p.x, nz)) p.z = nz;
+  player.rotation.y = G.yaw;
+  let dist = Modes[G.mode].camDist || 5.5;
+  const h = 2.6 + G.pitch*3;
+  if (bl) while (dist > 1 && bl(p.x + sy*dist, p.z + cy*dist)) dist -= 0.5;
+  camera.position.set(p.x + sy*dist, h, p.z + cy*dist);
+  camera.lookAt(p.x - sy*4, 1.6 - G.pitch*2, p.z - cy*4);
+}
+
+// ---------- loop ----------
+function loop(){
+  requestAnimationFrame(loop);
+  const dt = Math.min(clock.getDelta(), 0.05);
+  if (G.running && scene){
+    G.fireCd -= dt;
+    updatePlayer(dt);
+    updateEnemies(dt);
+    if (Modes[G.mode].update) Modes[G.mode].update(dt);
+  }
+  if (scene) renderer.render(scene, camera);
+}
+
+// ---------- inicialização ----------
+initThree();
+initStick();
+bindBtn($('cardRe5'),    () => startMode('re5'));
+bindBtn($('cardTerror'), () => startMode('terror'));
+bindBtn($('btnFire'),    shoot);
+bindBtn($('btnHerb'),    useHerb);
+bindBtn($('btnExit'),    () => { G.running = false; endScreen('Skynet Evolution', 'Escolha o modo de jogo.'); });
+/* ===== PARTE 2: Albert Wesker (RE5) ===== */
+const TANK_SPEED = 7.5;          // jogador anda a 5: Wesker é mais rápido
+const MAX_WESKERS = 8;
+const WESKER_FIRST_LEVEL = 15;
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+
+// fase 15 = 1 Wesker, 16 = 2 ... fase 22 em diante = 8 (limite rígido) até a fase 43
+Modes.re5.spawnWesker = function(level){
+  const n = Math.min(level - WESKER_FIRST_LEVEL + 1, MAX_WESKERS);
+  for (let i = 0; i < n; i++) spawnWesker();
+};
+
+function spawnWesker(){
+  const e = spawnEnemy('wesker');
+  e.mesh.material = new THREE.MeshStandardMaterial({ color:0x0c0c0c });
+  const shades = new THREE.Mesh(new THREE.BoxGeometry(0.7, 0.14, 0.1), new THREE.MeshBasicMaterial({ color:0xff2200 }));
+  shades.position.set(0, 0.6, 0.46);
+  e.mesh.add(shades);
+  e.speed = TANK_SPEED;
+  e.hp = 60 + G.level * 2;
+  e.dodgeCd = 0;
+  e.onHit = (dmg, ray) => weskerOnHit(e, dmg, ray);
+  e.update = dt => weskerUpdate(e, dt);
+  return e;
+}
+
+function weskerGhost(mesh){
+  const mat = new THREE.MeshBasicMaterial({ color:0x550000, transparent:true, opacity:0.35 });
+  const g = new THREE.Mesh(mesh.geometry, mat);
+  g.position.copy(mesh.position); g.rotation.copy(mesh.rotation);
+  scene.add(g); setTimeout(() => scene.remove(g), 180);
+}
+
+// esquiva: o raio acertou o Wesker, ele se desloca na perpendicular ao disparo ANTES do dano
+function weskerOnHit(e, dmg, ray){
+  if (e.dodgeCd <= 0){
+    let sx = -ray.direction.z, sz = ray.direction.x;          // lateral no plano XZ
+    const l = Math.hypot(sx, sz) || 1; sx /= l; sz /= l;
+    const side = Math.random() < 0.5 ? -1 : 1, jump = 3;
+    weskerGhost(e.mesh);
+    e.mesh.position.x = clamp(e.mesh.position.x + sx * side * jump, -ARENA, ARENA);
+    e.mesh.position.z = clamp(e.mesh.position.z + sz * side * jump, -ARENA, ARENA);
+    e.dodgeCd = 0.7;                                            // recarga: ele não é invulnerável
+    return;                                                     // esquivou: dano não computado
+  }
+  e.hp -= dmg;
+  if (e.hp <= 0) killEnemy(e);
+}
+
+function weskerUpdate(e, dt){
+  e.dodgeCd -= dt; e.cd -= dt;
+  const p = player.position, m = e.mesh.position;
+  const dx = p.x - m.x, dz = p.z - m.z, d = Math.hypot(dx, dz) || 1;
+  if (d > 1.5){
+    m.x = clamp(m.x + dx / d * TANK_SPEED * dt, -ARENA, ARENA);
+    m.z = clamp(m.z + dz / d * TANK_SPEED * dt, -ARENA, ARENA);
+  }
+  e.mesh.lookAt(p.x, m.y, p.z);
+  if (d <= 1.7 && e.cd <= 0){ damagePlayer(15); e.cd = 0.8; }
+}
+
+/* ===== PARTE 3: Terror oculto (labirinto) ===== */
+const MZ = { N:15, CELL:4, H:3.5, grid:[], group:null, exit:null };
+const cellW = i => (i - 7) * MZ.CELL;                    // índice da célula -> mundo
+const worldC = v => Math.floor(v / MZ.CELL + 7.5);       // mundo -> índice da célula
+const cellWall = (i, j) => i < 0 || j < 0 || i >= MZ.N || j >= MZ.N || MZ.grid[j][i] === 1;
+
+function genMaze(){                                       // DFS: matriz 1 = parede, 0 = corredor
+  const N = MZ.N, g = [];
+  for (let j = 0; j < N; j++) g.push(new Array(N).fill(1));
+  const st = [[1, 1]]; g[1][1] = 0;
+  const dirs = [[2,0],[-2,0],[0,2],[0,-2]];
+  while (st.length){
+    const [x, y] = st[st.length - 1];
+    const opts = dirs.map(d => [x + d[0], y + d[1], d])
+      .filter(o => o[0] > 0 && o[1] > 0 && o[0] < N-1 && o[1] < N-1 && g[o[1]][o[0]] === 1);
+    if (!opts.length){ st.pop(); continue; }
+    const [nx, ny, d] = opts[Math.floor(Math.random() * opts.length)];
+    g[y + d[1] / 2][x + d[0] / 2] = 0; g[ny][nx] = 0;
+    st.push([nx, ny]);
+  }
+  return g;
+}
+
+function mazeBlocked(x, z){
+  const r = 0.4;
+  return cellWall(worldC(x - r), worldC(z - r)) || cellWall(worldC(x + r), worldC(z - r)) ||
+         cellWall(worldC(x - r), worldC(z + r)) || cellWall(worldC(x + r), worldC(z + r));
+}
+
+function los(ax, az, bx, bz){                             // linha de visão sem paredes no meio
+  const d = Math.hypot(bx - ax, bz - az), n = Math.ceil(d);
+  for (let k = 1; k < n; k++){
+    const t = k / n;
+    if (cellWall(worldC(ax + (bx - ax) * t), worldC(az + (bz - az) * t))) return false;
+  }
+  return true;
+}
+
+function bfsNext(a, b){                                   // próxima célula no caminho a -> b
+  const N = MZ.N, s = a[1] * N + a[0], t = b[1] * N + b[0];
+  const prev = new Array(N * N).fill(-1); prev[s] = s;
+  const q = [s];
+  while (q.length){
+    const c = q.shift(); if (c === t) break;
+    const cx = c % N, cy = (c - cx) / N;
+    for (const [dx, dy] of [[1,0],[-1,0],[0,1],[0,-1]]){
+      const nx = cx + dx, ny = cy + dy;
+      if (cellWall(nx, ny) || prev[ny * N + nx] !== -1) continue;
+      prev[ny * N + nx] = c; q.push(ny * N + nx);
+    }
+  }
+  if (prev[t] === -1) return null;
+  let c = t;
+  while (prev[c] !== s && c !== s) c = prev[c];
+  return [c % N, Math.floor(c / N)];
+}
+
+function makeCreature(i, j){
+  const m = new THREE.Mesh(new THREE.BoxGeometry(0.8, 2.1, 0.6), new THREE.MeshStandardMaterial({ color:0x1a1a1a }));
+  m.position.set(cellW(i), 1.05, cellW(j));
+  const eyes = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.1, 0.05), new THREE.MeshBasicMaterial({ color:0xff0000 }));
+  eyes.position.set(0, 0.7, 0.32); m.add(eyes);
+  const e = { mesh:m, type:'criatura', hp:120, speed:9, cd:0, wp:null, state:'observando' };
+  m.userData.e = e;
+  e.update = dt => creatureUpdate(e, dt);
+  scene.add(m); G.enemies.push(e);
+}
+
+// IA furtiva: parada quando longe ou vista; dispara em silêncio quando o jogador vira as costas
+function creatureUpdate(e, dt){
+  const p = player.position, m = e.mesh.position;
+  const dx = p.x - m.x, dz = p.z - m.z, d = Math.hypot(dx, dz) || 1;
+  e.cd -= dt;
+  if (d < 1.6 && e.cd <= 0){ damagePlayer(20); e.cd = 1; }
+  const fx = -Math.sin(G.yaw), fz = -Math.cos(G.yaw);
+  const inView = (dx * fx + dz * fz) / d > 0.5 && los(m.x, m.z, p.x, p.z);
+  e.state = (d > 24 || inView) ? 'observando' : 'cacando';
+  if (e.state === 'observando'){ e.mesh.lookAt(p.x, m.y, p.z); return; }   // imóvel, coletando dados
+  const c = [worldC(m.x), worldC(m.z)], pc = [worldC(p.x), worldC(p.z)];
+  let tx, tz;
+  if (c[0] === pc[0] && c[1] === pc[1]){ tx = p.x; tz = p.z; e.wp = null; }
+  else {
+    if (!e.wp || Math.hypot(e.wp[0] - m.x, e.wp[1] - m.z) < 0.15){
+      const nx = bfsNext(c, pc);
+      e.wp = nx ? [cellW(nx[0]), cellW(nx[1])] : null;
+    }
+    if (!e.wp) return;
+    tx = e.wp[0]; tz = e.wp[1];
+  }
+  const ddx = tx - m.x, ddz = tz - m.z, dd = Math.hypot(ddx, ddz) || 1, step = Math.min(e.speed * dt, dd);
+  m.x += ddx / dd * step; m.z += ddz / dd * step;
+  e.mesh.lookAt(tx, m.y, tz);
+}
+
+Modes.terror = {
+  name: 'Terror oculto',
+  camDist: 3.2,
+  blocked: mazeBlocked,
+  build(){
+    resetScene();
+    scene.background = new THREE.Color(0x000000);
+    scene.fog = new THREE.Fog(0x000000, 2, 16);
+    scene.add(new THREE.AmbientLight(0x202030, 0.25));        // sem sol: só um resquício de luz
+    scene.add(camera);
+    const spot = new THREE.SpotLight(0xfff0c8, 2.2, 16, Math.PI / 7, 0.35, 1);   // lanterna na câmera
+    spot.position.set(0, 0, 0); spot.target.position.set(0, 0, -5);
+    camera.add(spot); camera.add(spot.target);
+    const floor = new THREE.Mesh(new THREE.PlaneGeometry(70, 70), new THREE.MeshStandardMaterial({ color:0x1a1a1a }));
+    floor.rotation.x = -Math.PI / 2; scene.add(floor);
+    MZ.group = null;
+  },
+  spawnWave(level){
+    if (MZ.group) scene.remove(MZ.group);
+    MZ.grid = genMaze();
+    const grp = new THREE.Group(), N = MZ.N;
+    const wallMat = new THREE.MeshStandardMaterial({ color:0x3a3a3a });
+    const wallGeo = new THREE.BoxGeometry(MZ.CELL, MZ.H, MZ.CELL);
+    let far = [1, 1], farD = 0; const open = [];
+    for (let j = 0; j < N; j++) for (let i = 0; i < N; i++){
+      if (MZ.grid[j][i] === 1){
+        const w = new THREE.Mesh(wallGeo, wallMat);
+        w.position.set(cellW(i), MZ.H / 2, cellW(j)); grp.add(w);
+      } else {
+        open.push([i, j]);
+        const md = (i - 1) + (j - 1);
+        if (md > farD){ farD = md; far = [i, j]; }
+      }
+    }
+    const ex = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshBasicMaterial({ color:0x33ff66 }));
+    ex.position.set(cellW(far[0]), 0.8, cellW(far[1]));
+    const exl = new THREE.PointLight(0x33ff66, 1, 8); exl.position.copy(ex.position);
+    grp.add(ex, exl); scene.add(grp);
+    MZ.group = grp; MZ.exit = ex;
+    player.position.set(cellW(1), 0, cellW(1)); G.yaw = -Math.PI / 2;
+    const far2 = open.filter(c => (c[0] - 1) + (c[1] - 1) >= 12 && !(c[0] === far[0] && c[1] === far[1]));
+    const n = Math.min(1 + Math.floor((level - 1) / 10), 4);
+    for (let k = 0; k < n; k++){
+      const c = far2[Math.floor(Math.random() * far2.length)];
+      makeCreature(c[0], c[1]);
+    }
+  },
+  update(dt){
+    if (G.levelLock || !MZ.exit) return;
+    const p = player.position, x = MZ.exit.position;
+    if (Math.hypot(p.x - x.x, p.z - x.z) < 1.5) levelCleared();   // chegou à saída
+  }
+};
+/* ===== FIM DAS PARTES 2 E 3 ===== */
+</script>
+</body>
+</html>
